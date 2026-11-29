@@ -219,12 +219,11 @@ def make_handler(ctx: Any = None):
                     return _fail("trial needs recipe or name")
                 recipe = recipes.load_recipe(str(payload)) if isinstance(payload, str) else recipes.parse_recipe_payload(payload)
                 execute = str(params.get("mode") or "plan").lower() == "install" or bool(params.get("install"))
-                allow_historical_pin = bool(params.get("allow_historical_pin"))
                 validation = _validate_payload(
                     ctx,
                     recipe,
                     strict=False,
-                    require_current_pin=execute and not allow_historical_pin,
+                    require_current_pin=execute,
                 )
                 if not validation["valid"]:
                     return _fail(
@@ -238,6 +237,7 @@ def make_handler(ctx: Any = None):
                     allow_deps=bool(params.get("allow_deps")),
                     timeout_seconds=int(params.get("timeout_seconds") or _config(ctx, "trial_timeout_seconds", 240) or 240),
                 )
+                result["validation_warnings"] = list(validation.get("warnings") or [])
                 return _json({"ok": result.get("ok", False), "action": action, "trial": result})
         except Exception as exc:
             return _fail(f"{type(exc).__name__}: {exc}")
@@ -271,7 +271,6 @@ SCHEMA = {
             "limit": {"type": "integer"}, "category": {"type": "string"}, "tier": {"type": "string"},
             "path": {"type": "string"}, "mode": {"type": "string", "enum": ["plan", "install"]},
             "install": {"type": "boolean"}, "confirm": {"type": "boolean"}, "allow_deps": {"type": "boolean"},
-            "allow_historical_pin": {"type": "boolean"},
             "timeout_seconds": {"type": "integer"}, "sample_limit": {"type": "integer"},
         },
         "required": ["action"],

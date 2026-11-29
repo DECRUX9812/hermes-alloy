@@ -199,3 +199,38 @@ def test_trial_handles_yaml_datetime_and_overlap_as_warning(tmp_path, monkeypatc
     planned = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "plan"}))
     assert planned["ok"], planned
     assert planned["trial"]["mode"] == "plan"
+
+
+def test_numeric_credentials_are_rejected_but_structured_token_budgets_pass(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "secret scalar handling", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    recipe["workflow"][0]["token_budget"] = {"input": 500, "output": 200}
+    ok = json.loads(handler({"action": "validate", "recipe": recipe}))
+    assert ok["ok"], ok
+    recipe["workflow"][0]["password"] = 123456
+    bad = json.loads(handler({"action": "validate", "recipe": recipe}))
+    assert not bad["ok"]
+    assert "123456" not in json.dumps(bad)
+
+
+def test_json_key_collision_is_not_silently_saved():
+    from alloy.store import jsonable
+    try:
+        jsonable({"settings": {1: "numeric", "1": "string"}})
+    except ValueError as exc:
+        assert "collide" in str(exc)
+    else:
+        raise AssertionError("colliding YAML keys were silently discarded")
+
+
+def test_trial_receipt_includes_validation_warnings(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "warning receipt", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    recipe["plugins"][0]["sha"] = "d" * 40
+    planned = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "plan"}))
+    assert planned["ok"], planned
+    assert any("current reviewed catalog pin" in warning for warning in planned["trial"]["validation_warnings"])

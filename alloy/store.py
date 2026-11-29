@@ -74,7 +74,13 @@ def atomic_write_text(path: Path, payload: str) -> Path:
 def jsonable(value: Any) -> Any:
     """Convert YAML/Python scalar types used in recipes into JSON-safe values."""
     if isinstance(value, dict):
-        return {str(key): jsonable(child) for key, child in value.items()}
+        converted: dict[str, Any] = {}
+        for key, child in value.items():
+            text_key = str(key)
+            if text_key in converted:
+                raise ValueError(f"mapping keys collide when converted to JSON object keys: {text_key!r}")
+            converted[text_key] = jsonable(child)
+        return converted
     if isinstance(value, (list, tuple)):
         return [jsonable(child) for child in value]
     if isinstance(value, (_datetime.datetime, _datetime.date, _datetime.time)):

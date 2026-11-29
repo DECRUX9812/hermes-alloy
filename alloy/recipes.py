@@ -21,7 +21,16 @@ MAX_PLUGINS_RECOMMENDED = 8
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,80}$")
 _SIDE_EFFECTS = {"read", "write", "external_write", "publish", "spend", "destructive", "unknown"}
 _APPROVALS = {"normal", "required"}
-_SECRET_KEY = re.compile(r"(token|secret|password|api[_-]?key|private[_-]?key|credential)", re.I)
+_SECRET_KEYWORDS = {
+    "token", "secret", "password", "api_key", "apikey", "private_key",
+    "credential", "credentials", "access_token", "auth_token", "client_secret",
+}
+_SECRET_SUFFIXES = ("_token", "_secret", "_password", "_api_key", "_private_key", "_credential", "_credentials")
+
+
+def _secret_key(key: Any) -> bool:
+    normalized = str(key).strip().lower().replace("-", "_")
+    return normalized in _SECRET_KEYWORDS or normalized.endswith(_SECRET_SUFFIXES)
 
 _RISK_TERMS = {
     "network": ("network", "hosted", "cloud", "api", "server", "http", "remote"),
@@ -100,7 +109,7 @@ def _repo_key(value: str) -> str:
 
 
 def _secretish_value(value: Any) -> bool:
-    return (isinstance(value, str) and bool(value.strip())) or (isinstance(value, (list, dict)) and bool(value))
+    return value not in (None, "", [], {})
 
 
 def _scan_secret_values(value: Any, path: str = "recipe") -> list[str]:
@@ -108,7 +117,7 @@ def _scan_secret_values(value: Any, path: str = "recipe") -> list[str]:
     if isinstance(value, dict):
         for key, child in value.items():
             child_path = f"{path}.{key}"
-            if _SECRET_KEY.search(str(key)) and _secretish_value(child):
+            if _secret_key(key) and _secretish_value(child):
                 problems.append(child_path)
             problems.extend(_scan_secret_values(child, child_path))
     elif isinstance(value, list):
@@ -122,7 +131,7 @@ def redact_secret_values(value: Any) -> Any:
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         for key, child in value.items():
-            if _SECRET_KEY.search(str(key)) and _secretish_value(child):
+            if _secret_key(key) and _secretish_value(child):
                 redacted[str(key)] = "[redacted]"
             else:
                 redacted[str(key)] = redact_secret_values(child)
