@@ -115,3 +115,46 @@ def test_registered_cli_and_slash_handlers_keep_plugin_ctx(tmp_path):
     cli_handler = cli_call[1]["handler_fn"]
     assert cli_handler is not None
     assert slash_handler.__closure__ or cli_handler.__closure__
+
+
+def test_compose_save_preserves_unredacted_workflow_and_honors_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    payload = {
+        "action": "compose",
+        "goal": "preserve workflow values",
+        "plugins": ["alpha-tools"],
+        "workflow": [{"id": "scan", "title": "Scan", "uses": ["alpha_scan"], "side_effects": ["read"], "approval": "normal", "token_budget": 500}],
+        "save": True,
+    }
+    first = json.loads(handler(payload))
+    assert first["ok"], first
+    from alloy.recipes import load_recipe
+    saved = load_recipe("preserve-workflow-values")
+    assert saved["workflow"][0]["token_budget"] == 500
+
+    duplicate = json.loads(handler(payload))
+    assert not duplicate["ok"] or "already exists" in json.dumps(duplicate)
+    payload["overwrite"] = True
+    replaced = json.loads(handler(payload))
+    assert replaced["ok"], replaced
+    assert "saved_path" in replaced
+
+
+def test_json_truncation_stays_within_limit():
+    from alloy.tools import _json
+    rendered = _json({"ok": True, "data": 'x"\\\n' * 5000}, limit=1000)
+    assert len(rendered) <= 1000
+    assert json.loads(rendered)["truncated"] is True
+
+
+def test_trial_refuses_unreviewed_sha_before_writing(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "trial safety", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    recipe["plugins"][0]["sha"] = "d" * 40
+    result = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "install", "confirm": True}))
+    assert not result["ok"]
+    assert "failed validation" in result["error"]
+    assert "reviewed catalog pin" in json.dumps(result)

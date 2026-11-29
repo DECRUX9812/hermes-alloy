@@ -21,13 +21,18 @@ def _json(payload: Any, *, limit: int = 28000) -> str:
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     if len(text) <= limit:
         return text
-    response = {
-        "ok": bool(payload.get("ok")) if isinstance(payload, Mapping) else True,
-        "truncated": True,
-        "error": f"response exceeded {limit} characters; narrow the query or export the recipe to a path",
-        "preview": text[: max(0, limit - 800)],
-    }
-    return json.dumps(response, ensure_ascii=False, indent=1)
+    preview_length = max(0, limit - 800)
+    while True:
+        response = {
+            "ok": bool(payload.get("ok")) if isinstance(payload, Mapping) else True,
+            "truncated": True,
+            "error": f"response exceeded {limit} characters; narrow the query or export the recipe to a path",
+            "preview": text[:preview_length],
+        }
+        rendered = json.dumps(response, ensure_ascii=False, indent=1)
+        if len(rendered) <= limit or preview_length == 0:
+            return rendered
+        preview_length = max(0, preview_length - (len(rendered) - limit) - 32)
 
 
 def _fail(message: str, **extra: Any) -> str:
@@ -150,7 +155,8 @@ def make_handler(ctx: Any = None):
                     description=str(params.get("description") or ""),
                     catalog_meta={key: value for key, value in meta.items() if key in {"source", "generated_at", "entry_count"}},
                 )
-                validation = _public_validation(_validate_payload(ctx, recipe, strict=bool(params.get("strict"))))
+                internal_validation = _validate_payload(ctx, recipe, strict=bool(params.get("strict")))
+                validation = _public_validation(internal_validation)
                 response: dict[str, Any] = {
                     "ok": validation["valid"],
                     "action": action,
@@ -160,7 +166,10 @@ def make_handler(ctx: Any = None):
                 if shortlist:
                     response["auto_selected"] = shortlist
                 if params.get("save") and validation["valid"]:
-                    response["saved_path"] = str(recipes.save_recipe(validation["normalized"]))
+                    response["saved_path"] = str(recipes.save_recipe(
+                        internal_validation["normalized"],
+                        overwrite=bool(params.get("overwrite")),
+                    ))
                 elif params.get("save") and not validation["valid"]:
                     response["warning"] = "not saved because validation has errors"
                 return _json(response)
@@ -204,8 +213,14 @@ def make_handler(ctx: Any = None):
                     return _fail("trial needs recipe or name")
                 recipe = recipes.load_recipe(str(payload)) if isinstance(payload, str) else recipes.parse_recipe_payload(payload)
                 execute = str(params.get("mode") or "plan").lower() == "install" or bool(params.get("install"))
+                validation = _validate_payload(ctx, recipe, strict=execute)
+                if not validation["valid"]:
+                    return _fail(
+                        "recipe failed validation; trial was not written",
+                        validation={key: value for key, value in _public_validation(validation).items() if key != "normalized"},
+                    )
                 result = trial.prepare_trial(
-                    recipe,
+                    validation["normalized"],
                     execute=execute,
                     confirm=bool(params.get("confirm")),
                     allow_deps=bool(params.get("allow_deps")),
