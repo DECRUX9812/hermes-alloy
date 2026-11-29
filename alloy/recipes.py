@@ -29,7 +29,7 @@ _SECRET_SUFFIXES = ("_token", "_secret", "_password", "_api_key", "_private_key"
 
 
 def _secret_key(key: Any) -> bool:
-    normalized = str(key).strip().lower().replace("-", "_")
+    normalized = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key).strip()).lower().replace("-", "_")
     return normalized in _SECRET_KEYWORDS or normalized.endswith(_SECRET_SUFFIXES)
 
 _RISK_TERMS = {

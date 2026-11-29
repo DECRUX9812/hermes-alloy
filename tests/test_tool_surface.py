@@ -234,3 +234,17 @@ def test_trial_receipt_includes_validation_warnings(tmp_path, monkeypatch):
     planned = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "plan"}))
     assert planned["ok"], planned
     assert any("current reviewed catalog pin" in warning for warning in planned["trial"]["validation_warnings"])
+
+
+def test_camel_case_credentials_are_rejected_and_redacted(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "camel credentials", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    recipe["workflow"][0]["clientSecret"] = "camel-secret"
+    recipe["workflow"][0]["privateKey"] = 123456
+    bad = json.loads(handler({"action": "validate", "recipe": recipe}))
+    assert not bad["ok"]
+    rendered = json.dumps(bad)
+    assert "camel-secret" not in rendered
+    assert "123456" not in rendered
