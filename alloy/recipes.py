@@ -80,7 +80,7 @@ def normalize_recipe(raw: Mapping[str, Any]) -> dict[str, Any]:
     recipe["workflow"] = workflow
     recipe["capabilities_required"] = _compact_list(recipe.get("capabilities_required"))
     recipe["unmet_requirements"] = _compact_list(recipe.get("unmet_requirements"))
-    return recipe
+    return store.jsonable(recipe)
 
 
 def recipe_fingerprint(recipe: Mapping[str, Any]) -> str:
@@ -88,7 +88,7 @@ def recipe_fingerprint(recipe: Mapping[str, Any]) -> str:
     provenance = payload.get("provenance")
     if isinstance(provenance, dict):
         provenance.pop("recipe_hash", None)
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    canonical = json.dumps(store.jsonable(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -99,12 +99,16 @@ def _repo_key(value: str) -> str:
     return value
 
 
-def _scan_secret_values(value: Any, path: str = "settings") -> list[str]:
+def _secretish_value(value: Any) -> bool:
+    return (isinstance(value, str) and bool(value.strip())) or (isinstance(value, (list, dict)) and bool(value))
+
+
+def _scan_secret_values(value: Any, path: str = "recipe") -> list[str]:
     problems: list[str] = []
     if isinstance(value, dict):
         for key, child in value.items():
             child_path = f"{path}.{key}"
-            if _SECRET_KEY.search(str(key)) and child not in (None, "", [], {}):
+            if _SECRET_KEY.search(str(key)) and _secretish_value(child):
                 problems.append(child_path)
             problems.extend(_scan_secret_values(child, child_path))
     elif isinstance(value, list):
@@ -118,7 +122,7 @@ def redact_secret_values(value: Any) -> Any:
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         for key, child in value.items():
-            if _SECRET_KEY.search(str(key)) and child not in (None, "", [], {}):
+            if _SECRET_KEY.search(str(key)) and _secretish_value(child):
                 redacted[str(key)] = "[redacted]"
             else:
                 redacted[str(key)] = redact_secret_values(child)
@@ -144,6 +148,7 @@ def validate_recipe(
     catalog_entries: list[dict[str, Any]] | None = None,
     local_scan: Mapping[str, Any] | None = None,
     strict: bool = False,
+    require_current_pin: bool = True,
 ) -> dict[str, Any]:
     recipe = normalize_recipe(raw)
     errors: list[str] = []
@@ -178,9 +183,8 @@ def validate_recipe(
         plugin_name = str(item.get("name") or "")
         if not _SLUG.match(plugin_name):
             errors.append(f"plugin name {plugin_name!r} is not a valid slug")
-        secret_paths = _scan_secret_values(item.get("settings") or {})
-        for path in secret_paths:
-            errors.append(f"plugin {plugin_name}: secret-like value in {path}; recipe files must never contain credentials")
+    for path in _scan_secret_values(recipe):
+        errors.append(f"secret-like value in {path}; recipe files must never contain credentials")
 
     step_ids = [str(step.get("id") or "") for step in workflow]
     duplicate_steps = sorted({step_id for step_id in step_ids if step_ids.count(step_id) > 1})
@@ -246,7 +250,11 @@ def validate_recipe(
             elif not catalog_mod.valid_sha(provided_sha):
                 errors.append(f"plugin {plugin_name}: sha must be a full 40-character commit SHA")
             elif provided_sha.lower() != catalog_sha.lower():
-                errors.append(f"plugin {plugin_name}: sha does not match the reviewed catalog pin")
+                message = f"plugin {plugin_name}: sha does not match the current reviewed catalog pin"
+                if require_current_pin:
+                    errors.append(message)
+                else:
+                    warnings.append(message + "; trial will use the recipe pin explicitly")
         elif provided_sha and not catalog_mod.valid_sha(provided_sha):
             errors.append(f"plugin {plugin_name}: sha must be a full 40-character commit SHA")
         catalog_subdir = str(selected.get("subdir") or "")

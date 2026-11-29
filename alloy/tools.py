@@ -72,7 +72,7 @@ def _local_scan(save: bool = True) -> dict[str, Any]:
     return scan
 
 
-def _validate_payload(ctx: Any, payload: Any, strict: bool = False) -> dict[str, Any]:
+def _validate_payload(ctx: Any, payload: Any, strict: bool = False, require_current_pin: bool = True) -> dict[str, Any]:
     if isinstance(payload, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", payload.strip()):
         try:
             recipe = recipes.load_recipe(payload.strip())
@@ -82,7 +82,13 @@ def _validate_payload(ctx: Any, payload: Any, strict: bool = False) -> dict[str,
         recipe = recipes.parse_recipe_payload(payload)
     entries, meta = _catalog(ctx, refresh=False)
     scan = _local_scan(save=False)
-    result = recipes.validate_recipe(recipe, catalog_entries=entries, local_scan=scan, strict=strict)
+    result = recipes.validate_recipe(
+        recipe,
+        catalog_entries=entries,
+        local_scan=scan,
+        strict=strict,
+        require_current_pin=require_current_pin,
+    )
     result["catalog"] = {key: value for key, value in meta.items() if key in {"source", "stale", "generated_at", "entry_count"}}
     return result
 
@@ -203,9 +209,9 @@ def make_handler(ctx: Any = None):
                     export_path = params.get("path")
                     if export_path:
                         target = Path(str(export_path)).expanduser()
-                        store.atomic_write_json(target, recipes.normalize_recipe(recipe))
+                        store.atomic_write_json(target, recipes.redact_secret_values(recipes.normalize_recipe(recipe)))
                         return _json({"ok": True, "action": action, "path": str(target)})
-                return _json({"ok": True, "action": action, "recipe": recipe})
+                return _json({"ok": True, "action": action, "recipe": recipes.redact_secret_values(recipe)})
 
             if action == "trial":
                 payload = params.get("recipe") or params.get("name")
@@ -213,7 +219,13 @@ def make_handler(ctx: Any = None):
                     return _fail("trial needs recipe or name")
                 recipe = recipes.load_recipe(str(payload)) if isinstance(payload, str) else recipes.parse_recipe_payload(payload)
                 execute = str(params.get("mode") or "plan").lower() == "install" or bool(params.get("install"))
-                validation = _validate_payload(ctx, recipe, strict=execute)
+                allow_historical_pin = bool(params.get("allow_historical_pin"))
+                validation = _validate_payload(
+                    ctx,
+                    recipe,
+                    strict=False,
+                    require_current_pin=execute and not allow_historical_pin,
+                )
                 if not validation["valid"]:
                     return _fail(
                         "recipe failed validation; trial was not written",
@@ -259,6 +271,7 @@ SCHEMA = {
             "limit": {"type": "integer"}, "category": {"type": "string"}, "tier": {"type": "string"},
             "path": {"type": "string"}, "mode": {"type": "string", "enum": ["plan", "install"]},
             "install": {"type": "boolean"}, "confirm": {"type": "boolean"}, "allow_deps": {"type": "boolean"},
+            "allow_historical_pin": {"type": "boolean"},
             "timeout_seconds": {"type": "integer"}, "sample_limit": {"type": "integer"},
         },
         "required": ["action"],

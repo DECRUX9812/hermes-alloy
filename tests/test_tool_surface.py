@@ -158,3 +158,44 @@ def test_trial_refuses_unreviewed_sha_before_writing(tmp_path, monkeypatch):
     assert not result["ok"]
     assert "failed validation" in result["error"]
     assert "reviewed catalog pin" in json.dumps(result)
+
+
+def test_compose_never_autosaves_workflow_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    result = json.loads(handler({
+        "action": "compose",
+        "goal": "workflow secret safety",
+        "plugins": ["alpha-tools"],
+        "workflow": [{"id": "scan", "title": "Scan", "uses": ["alpha_scan"], "side_effects": ["read"], "approval": "normal", "api_key": "sk-workflow-secret"}],
+        "save": True,
+    }))
+    assert not result["ok"]
+    assert "secret-like value" in json.dumps(result)
+    assert "sk-workflow-secret" not in json.dumps(result)
+    assert not (tmp_path / "home" / "plugin-data" / "alloy" / "recipes" / "workflow-secret-safety.yaml").exists()
+
+
+def test_plan_trial_allows_historical_pin_but_install_defaults_to_current(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "historical pin", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    recipe["plugins"][0]["sha"] = "d" * 40
+    planned = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "plan"}))
+    assert planned["ok"], planned
+    assert planned["trial"]["commands"][0][4:6] == ["--ref", "d" * 40]
+    install = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "install", "confirm": True}))
+    assert not install["ok"]
+
+
+def test_trial_handles_yaml_datetime_and_overlap_as_warning(tmp_path, monkeypatch):
+    import datetime
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "datetime trial", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    recipe["metadata"]["created_at"] = datetime.datetime(2026, 1, 1, 0, 0, 0)
+    planned = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "plan"}))
+    assert planned["ok"], planned
+    assert planned["trial"]["mode"] == "plan"

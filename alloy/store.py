@@ -6,6 +6,7 @@ so this module never caches HERMES_HOME at import time.
 
 from __future__ import annotations
 
+import datetime as _datetime
 import json
 import os
 import tempfile
@@ -70,8 +71,21 @@ def atomic_write_text(path: Path, payload: str) -> Path:
     return atomic_write_bytes(path, payload.encode("utf-8"))
 
 
+def jsonable(value: Any) -> Any:
+    """Convert YAML/Python scalar types used in recipes into JSON-safe values."""
+    if isinstance(value, dict):
+        return {str(key): jsonable(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [jsonable(child) for child in value]
+    if isinstance(value, (_datetime.datetime, _datetime.date, _datetime.time)):
+        return value.isoformat()
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
 def atomic_write_json(path: Path, payload: Any) -> Path:
-    return atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    return atomic_write_text(path, json.dumps(jsonable(payload), ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 
 
 def read_json(path: Path, default: Any = None) -> Any:
