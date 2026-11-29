@@ -113,6 +113,21 @@ def _scan_secret_values(value: Any, path: str = "settings") -> list[str]:
     return problems
 
 
+def redact_secret_values(value: Any) -> Any:
+    """Return a copy with values under secret-looking keys replaced for display."""
+    if isinstance(value, dict):
+        redacted: dict[str, Any] = {}
+        for key, child in value.items():
+            if _SECRET_KEY.search(str(key)) and child not in (None, "", [], {}):
+                redacted[str(key)] = "[redacted]"
+            else:
+                redacted[str(key)] = redact_secret_values(child)
+        return redacted
+    if isinstance(value, list):
+        return [redact_secret_values(item) for item in value]
+    return value
+
+
 def _risk_from_text(text: str) -> dict[str, bool]:
     lowered = (text or "").lower()
     return {risk: any(term in lowered for term in terms) for risk, terms in _RISK_TERMS.items()}
@@ -197,6 +212,12 @@ def validate_recipe(
     for index, item in enumerate(normalized.get("plugins") or []):
         plugin_name = str(item.get("name") or "")
         entry = entries_by_name.get(plugin_name)
+        repo_present = "repo" in item
+        sha_present = "sha" in item
+        subdir_present = "subdir" in item
+        provided_repo = str(item.get("repo") or "").strip()
+        provided_sha = str(item.get("sha") or "").strip()
+        provided_subdir = str(item.get("subdir") or "").strip()
         if entry is not None:
             selected_entries[plugin_name] = entry
             normalized["plugins"][index].setdefault("repo", entry.get("repo") or "")
@@ -215,18 +236,21 @@ def validate_recipe(
             continue
 
         selected = selected_entries[plugin_name]
-        repo = str(item.get("repo") or selected.get("repo") or "")
         catalog_repo = str(selected.get("repo") or "")
-        if repo and catalog_repo and _repo_key(repo) != _repo_key(catalog_repo):
+        if repo_present and provided_repo and catalog_repo and _repo_key(provided_repo) != _repo_key(catalog_repo):
             errors.append(f"plugin {plugin_name}: repo does not match catalog entry")
-        sha = str(item.get("sha") or selected.get("sha") or "")
-        if sha and not catalog_mod.valid_sha(sha):
+        catalog_sha = str(selected.get("sha") or "").strip()
+        if entry is not None:
+            if not sha_present or not provided_sha:
+                errors.append(f"plugin {plugin_name}: catalog plugins must explicitly pin an exact sha")
+            elif not catalog_mod.valid_sha(provided_sha):
+                errors.append(f"plugin {plugin_name}: sha must be a full 40-character commit SHA")
+            elif provided_sha.lower() != catalog_sha.lower():
+                errors.append(f"plugin {plugin_name}: sha does not match the reviewed catalog pin")
+        elif provided_sha and not catalog_mod.valid_sha(provided_sha):
             errors.append(f"plugin {plugin_name}: sha must be a full 40-character commit SHA")
-        if entry is not None and not sha:
-            errors.append(f"plugin {plugin_name}: catalog plugins must pin an exact sha")
         catalog_subdir = str(selected.get("subdir") or "")
-        recipe_subdir = str(item.get("subdir") or catalog_subdir)
-        if catalog_subdir and recipe_subdir and catalog_subdir != recipe_subdir:
+        if entry is not None and subdir_present and provided_subdir != catalog_subdir:
             errors.append(f"plugin {plugin_name}: subdir does not match catalog entry")
 
         caps = selected.get("capabilities") if isinstance(selected.get("capabilities"), dict) else {}
@@ -360,13 +384,15 @@ def recipe_path(name: str) -> Path:
     return store.recipes_dir() / f"{safe}.yaml"
 
 
-def save_recipe(recipe: Mapping[str, Any]) -> Path:
+def save_recipe(recipe: Mapping[str, Any], *, overwrite: bool = False) -> Path:
     normalized = normalize_recipe(recipe)
     validation_hash = recipe_fingerprint(normalized)
     provenance = normalized.setdefault("provenance", {})
     provenance["recipe_hash"] = validation_hash
     name = str((normalized.get("metadata") or {}).get("name") or "")
     path = recipe_path(name)
+    if path.exists() and not overwrite:
+        raise FileExistsError(f"Alloy recipe {name!r} already exists; choose a unique metadata.name or pass overwrite=true")
     store.atomic_write_text(path, safe_dump(normalized))
     store.atomic_write_json(path.with_suffix(".json"), normalized)
     return path

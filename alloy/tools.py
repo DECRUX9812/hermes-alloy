@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,13 @@ def _json(payload: Any, *, limit: int = 28000) -> str:
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     if len(text) <= limit:
         return text
-    return text[:limit] + "\n… [truncated]"
+    response = {
+        "ok": bool(payload.get("ok")) if isinstance(payload, Mapping) else True,
+        "truncated": True,
+        "error": f"response exceeded {limit} characters; narrow the query or export the recipe to a path",
+        "preview": text[: max(0, limit - 800)],
+    }
+    return json.dumps(response, ensure_ascii=False, indent=1)
 
 
 def _fail(message: str, **extra: Any) -> str:
@@ -60,12 +68,24 @@ def _local_scan(save: bool = True) -> dict[str, Any]:
 
 
 def _validate_payload(ctx: Any, payload: Any, strict: bool = False) -> dict[str, Any]:
-    recipe = recipes.parse_recipe_payload(payload)
+    if isinstance(payload, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", payload.strip()):
+        try:
+            recipe = recipes.load_recipe(payload.strip())
+        except FileNotFoundError:
+            recipe = recipes.parse_recipe_payload(payload)
+    else:
+        recipe = recipes.parse_recipe_payload(payload)
     entries, meta = _catalog(ctx, refresh=False)
     scan = _local_scan(save=False)
     result = recipes.validate_recipe(recipe, catalog_entries=entries, local_scan=scan, strict=strict)
     result["catalog"] = {key: value for key, value in meta.items() if key in {"source", "stale", "generated_at", "entry_count"}}
     return result
+
+
+def _public_validation(result: Mapping[str, Any]) -> dict[str, Any]:
+    public = copy.deepcopy(dict(result))
+    public["normalized"] = recipes.redact_secret_values(public.get("normalized") or {})
+    return public
 
 
 def make_handler(ctx: Any = None):
@@ -130,7 +150,7 @@ def make_handler(ctx: Any = None):
                     description=str(params.get("description") or ""),
                     catalog_meta={key: value for key, value in meta.items() if key in {"source", "generated_at", "entry_count"}},
                 )
-                validation = _validate_payload(ctx, recipe, strict=bool(params.get("strict")))
+                validation = _public_validation(_validate_payload(ctx, recipe, strict=bool(params.get("strict"))))
                 response: dict[str, Any] = {
                     "ok": validation["valid"],
                     "action": action,
@@ -149,7 +169,7 @@ def make_handler(ctx: Any = None):
                 payload = params.get("recipe") or params.get("recipe_path") or params.get("name")
                 if not payload:
                     return _fail("validate needs recipe, recipe_path, or name")
-                result = _validate_payload(ctx, payload, strict=bool(params.get("strict")))
+                result = _public_validation(_validate_payload(ctx, payload, strict=bool(params.get("strict"))))
                 return _json({"ok": result["valid"], "action": action, "validation": {key: value for key, value in result.items() if key != "normalized"}, "recipe": result["normalized"]})
 
             if action == "save":
@@ -159,7 +179,7 @@ def make_handler(ctx: Any = None):
                 result = _validate_payload(ctx, payload, strict=True)
                 if not result["valid"]:
                     return _fail("recipe failed strict validation", validation={key: value for key, value in result.items() if key != "normalized"})
-                path = recipes.save_recipe(result["normalized"])
+                path = recipes.save_recipe(result["normalized"], overwrite=bool(params.get("overwrite")))
                 return _json({"ok": True, "action": action, "saved_path": str(path), "recipe_hash": result["recipe_hash"]})
 
             if action == "list":
@@ -220,6 +240,7 @@ SCHEMA = {
             "name": {"type": "string"}, "description": {"type": "string"},
             "recipe": {"type": "object"}, "recipe_path": {"type": "string"},
             "refresh": {"type": "boolean"}, "strict": {"type": "boolean"}, "save": {"type": "boolean"},
+            "overwrite": {"type": "boolean"},
             "limit": {"type": "integer"}, "category": {"type": "string"}, "tier": {"type": "string"},
             "path": {"type": "string"}, "mode": {"type": "string", "enum": ["plan", "install"]},
             "install": {"type": "boolean"}, "confirm": {"type": "boolean"}, "allow_deps": {"type": "boolean"},

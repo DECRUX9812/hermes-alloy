@@ -23,7 +23,7 @@ def register(ctx: Any) -> None:
     ctx.register_tool(name=TOOL_NAME, toolset="alloy", schema=SCHEMA, handler=make_handler(ctx))
     ctx.register_command(
         "alloy",
-        handler=handle_slash,
+        handler=lambda raw_args="": handle_slash(raw_args, ctx=ctx),
         description="Compose and validate mission-specific plugin stacks",
         args_hint="[scan|search|compose|validate|trial|list]",
     )
@@ -32,7 +32,7 @@ def register(ctx: Any) -> None:
             name="alloy",
             help="Compose mission-specific plugin stacks",
             setup_fn=setup_argparse,
-            handler_fn=handle_cli,
+            handler_fn=lambda args: handle_cli(args, ctx=ctx),
         )
     except Exception:
         pass

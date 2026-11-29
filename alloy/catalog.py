@@ -48,9 +48,10 @@ def token_set(text: str) -> set[str]:
 
 class _RedirectGuard(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        host = urllib.parse.urlparse(newurl).netloc.lower()
-        if host not in _ALLOWED_REDIRECT_HOSTS:
-            raise urllib.error.HTTPError(req.full_url, code, f"redirect to unallowed host {host}", headers, fp)
+        parsed = urllib.parse.urlparse(newurl)
+        host = parsed.netloc.lower()
+        if parsed.scheme != "https" or host not in _ALLOWED_REDIRECT_HOSTS:
+            raise urllib.error.HTTPError(req.full_url, code, f"redirect to unallowed catalog URL {newurl}", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -185,7 +186,8 @@ def by_name(entries: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def entry_capability_list(entry: Mapping[str, Any], key: str) -> list[str]:
-    value = (entry.get("capabilities") or {}).get(key) or []
+    capabilities = entry.get("capabilities") if isinstance(entry.get("capabilities"), Mapping) else {}
+    value = capabilities.get(key) or entry.get(key) or []
     if not isinstance(value, list):
         return []
     return [str(item) for item in value]

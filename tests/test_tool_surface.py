@@ -69,3 +69,49 @@ def test_search_and_compose_through_tool(tmp_path, monkeypatch):
 
     listing = json.loads(handler({"action": "list"}))
     assert listing["ok"]
+
+
+def test_validate_saved_name_and_redacts_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({
+        "action": "compose",
+        "goal": "saved validation",
+        "plugins": ["alpha-tools"],
+        "save": True,
+    }))
+    assert composed["ok"], composed
+    validated = json.loads(handler({"action": "validate", "name": "saved-validation"}))
+    assert validated["ok"], validated
+
+    bad = composed["recipe"]
+    bad["plugins"][0]["settings"] = {"api_key": "sk-live-secret"}
+    rejected = json.loads(handler({"action": "validate", "recipe": bad}))
+    assert not rejected["ok"]
+    assert "sk-live-secret" not in json.dumps(rejected)
+    assert "[redacted]" in json.dumps(rejected)
+
+
+def test_large_tool_response_remains_valid_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    huge = {"action": "export", "recipe": {"x": "y"}}
+    # Exercise the internal boundary directly; json.loads must never fail.
+    from alloy.tools import _json
+    payload = json.loads(_json({"ok": True, "data": "x" * 40000}, limit=1000))
+    assert payload["truncated"] is True
+    assert payload["ok"] is True
+    assert isinstance(payload["preview"], str)
+    assert handler
+
+
+def test_registered_cli_and_slash_handlers_keep_plugin_ctx(tmp_path):
+    ctx = Ctx(write_catalog(tmp_path))
+    register(ctx)
+    command_call = next(call for call in ctx.calls if call[0] == "command")
+    slash_handler = command_call[2]["handler"]
+    assert slash_handler is not None
+    cli_call = next(call for call in ctx.calls if call[0] == "cli")
+    cli_handler = cli_call[1]["handler_fn"]
+    assert cli_handler is not None
+    assert slash_handler.__closure__ or cli_handler.__closure__

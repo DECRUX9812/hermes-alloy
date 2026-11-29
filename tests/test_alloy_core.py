@@ -138,3 +138,52 @@ def test_install_trial_requires_confirm():
     receipt = trial.prepare_trial(recipe, execute=True, confirm=False)
     assert not receipt["ok"]
     assert "confirm=true" in receipt["error"]
+
+
+def test_trial_sanitizes_traversal_name_and_uses_pin():
+    recipe = planner.compose_recipe(goal="trial me", plugin_names=["alpha-tools"], catalog_entries=catalog_entries())
+    recipe["metadata"]["name"] = "../escape"
+    receipt = trial.prepare_trial(recipe, execute=False)
+    root = os.path.realpath(receipt["trial_dir"])
+    base = os.path.realpath(str(store.trials_dir()))
+    assert root.startswith(base + os.sep)
+    assert receipt["commands"][0][4:6] == ["--ref", "a" * 40]
+
+
+def test_save_recipe_refuses_silent_overwrite():
+    recipe = planner.compose_recipe(goal="same goal", plugin_names=["alpha-tools"], catalog_entries=catalog_entries())
+    recipes.save_recipe(recipe)
+    try:
+        recipes.save_recipe(recipe)
+    except FileExistsError as exc:
+        assert "already exists" in str(exc)
+    else:
+        raise AssertionError("save_recipe silently overwrote")
+
+
+def test_catalog_pin_must_match_reviewed_sha_and_subdir():
+    recipe = planner.compose_recipe(goal="pin check", plugin_names=["alpha-tools"], catalog_entries=catalog_entries())
+    recipe["plugins"][0]["sha"] = "d" * 40
+    recipe["plugins"][0]["subdir"] = "custom"
+    result = recipes.validate_recipe(recipe, catalog_entries=catalog_entries(), local_scan=local_scan())
+    assert not result["valid"]
+    assert any("reviewed catalog pin" in error for error in result["errors"])
+    assert any("subdir does not match" in error for error in result["errors"])
+
+
+def test_local_plugin_top_level_capabilities_are_validated():
+    recipe = planner.compose_recipe(goal="local plugin", plugin_names=["alpha-tools"], catalog_entries=catalog_entries())
+    recipe["plugins"][0]["name"] = "local-only"
+    scan = {
+        "tools": [],
+        "plugins": [{
+            "name": "local-only",
+            "description": "local capability",
+            "provides_tools": ["local_tool"],
+            "provides_hooks": [],
+            "requires_env": ["LOCAL_TOKEN"],
+        }],
+    }
+    result = recipes.validate_recipe(recipe, catalog_entries=catalog_entries(), local_scan=scan)
+    assert result["summary"]["required_env"] == ["LOCAL_TOKEN"]
+    assert "local_tool" in result["normalized"]["plugins"][0].get("capabilities", []) or result["valid"]

@@ -45,8 +45,8 @@ def setup_argparse(subparser) -> None:
     subparser.set_defaults(func=handle_cli)
 
 
-def handle_cli(args) -> None:
-    handler = make_handler()
+def handle_cli(args, ctx=None) -> int:
+    handler = make_handler(ctx)
     command = getattr(args, "alloy_command", None)
     if command == "scan":
         raw = handler({"action": "scan"})
@@ -78,9 +78,9 @@ def handle_cli(args) -> None:
         return 0
 
 
-def handle_slash(raw_args: str) -> str:
+def handle_slash(raw_args: str, ctx=None) -> str:
     """Compact /alloy command for in-session operator checks."""
-    handler = make_handler()
+    handler = make_handler(ctx)
     parts = shlex.split(raw_args or "")
     if not parts or parts[0] in {"help", "-h", "--help"}:
         return (

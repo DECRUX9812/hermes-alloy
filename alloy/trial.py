@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -21,6 +22,17 @@ from .recipes import normalize_recipe
 from .yamlutil import safe_dump
 
 _ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR")
+_SAFE_TRIAL_NAME = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+def _trial_root(name: str) -> tuple[Path, Path]:
+    safe_name = _SAFE_TRIAL_NAME.sub("-", name).strip("-._") or "mission"
+    trial_id = f"{store.utc_stamp()}-{safe_name[:80]}"
+    base = store.trials_dir().resolve()
+    root = (base / trial_id).resolve()
+    if root.parent != base:
+        raise ValueError("unsafe trial name")
+    return root, root / "HERMES_HOME"
 
 
 def scrubbed_env(trial_home: Path) -> dict[str, str]:
@@ -38,9 +50,9 @@ def prepare_trial(recipe: Mapping[str, Any], *, execute: bool = False, confirm: 
                   allow_deps: bool = False, timeout_seconds: int = 240) -> dict[str, Any]:
     normalized = normalize_recipe(recipe)
     name = str((normalized.get("metadata") or {}).get("name") or "mission")
-    trial_id = f"{store.utc_stamp()}-{name}"
-    root = store.ensure(store.trials_dir() / trial_id)
-    home = store.ensure(root / "HERMES_HOME")
+    root, home_path = _trial_root(name)
+    root = store.ensure(root)
+    home = store.ensure(home_path)
     store.atomic_write_text(root / "recipe.yaml", safe_dump(normalized))
 
     commands = []
@@ -48,7 +60,11 @@ def prepare_trial(recipe: Mapping[str, Any], *, execute: bool = False, confirm: 
         plugin_name = str(plugin.get("name") or "")
         if not plugin_name:
             continue
-        cmd = ["hermes", "plugins", "install", plugin_name, "--no-enable"]
+        cmd = ["hermes", "plugins", "install", plugin_name]
+        sha = str(plugin.get("sha") or "").strip()
+        if sha:
+            cmd.extend(["--ref", sha])
+        cmd.append("--no-enable")
         if allow_deps:
             cmd.append("--yes-deps")
         else:
