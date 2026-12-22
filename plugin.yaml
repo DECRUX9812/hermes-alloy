@@ -1,0 +1,57 @@
+name: alloy
+version: "0.1.0"
+manifest_version: 2
+api_version: 1
+description: >-
+  Mission-specific plugin composer for Hermes. Alloy scans local capabilities,
+  searches the reviewed plugin catalog, composes minimal multi-plugin stacks as
+  pinned declarative recipes, validates conflicts and requirements, and can prove
+  installability in a disposable Hermes home without enabling anything.
+author: "Ritesh Patel (DECRUX9812)"
+license: MIT
+homepage: https://github.com/DECRUX9812/hermes-alloy
+kind: standalone
+requires_hermes: ">=0.22"
+platforms:
+  - linux
+  - macos
+  - windows
+tags:
+  - plugins
+  - composition
+  - orchestration
+  - capabilities
+  - catalog
+provides_tools:
+  - alloy
+provides_hooks: []
+provides_middleware: []
+requires_env: []
+python_dependencies:
+  - pyyaml>=6,<7
+config_schema:
+  catalog_url:
+    type: str
+    default: "https://hermes-agent.nousresearch.com/docs/api/plugin-catalog.json"
+    label: "Catalog URL"
+    description: "HTTPS plugin catalog index. Changed only for review or offline mirrors."
+  catalog_path:
+    type: str
+    default: ""
+    label: "Offline catalog JSON"
+    description: "Optional local plugin-catalog.json used instead of network/cache."
+  cache_ttl_seconds:
+    type: int
+    default: 21600
+    label: "Catalog cache TTL"
+    description: "Seconds before the public catalog cache is refreshed."
+  max_plugins:
+    type: int
+    default: 8
+    label: "Recommended recipe size"
+    description: "Soft cap used when composing mission-specific plugin stacks."
+  trial_timeout_seconds:
+    type: int
+    default: 240
+    label: "Trial timeout"
+    description: "Per-command timeout for disposable no-enable install trials."

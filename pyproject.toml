@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermes-alloy"
+version = "0.1.0"
+description = "Mission-specific plugin composer for Hermes Agent"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Ritesh Patel (DECRUX9812)" }]
+keywords = ["hermes", "hermes-plugin", "plugin-composition", "capabilities", "catalog"]
+dependencies = ["pyyaml>=6,<7"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.entry-points."hermes_agent.plugins"]
+alloy = "alloy.plugin"
+
+[tool.pytest.ini_options]
+minversion = "7.0"
+testpaths = ["tests"]
+addopts = "--import-mode=importlib -q"
+pythonpath = ["."]
+
+[tool.setuptools]
+packages = ["alloy"]
