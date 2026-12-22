@@ -1,9 +1,10 @@
 import json
 import os
+from pathlib import Path
 
 import pytest
 
-from alloy import planner, recipes, store, trial
+from alloy import capabilities, planner, recipes, store, trial
 from alloy.catalog import search_entries
 from alloy.yamlutil import safe_load
 
@@ -169,6 +170,15 @@ def test_catalog_pin_must_match_reviewed_sha_and_subdir():
     assert not result["valid"]
     assert any("reviewed catalog pin" in error for error in result["errors"])
     assert any("subdir does not match" in error for error in result["errors"])
+
+
+def test_scan_survives_malformed_skill_frontmatter():
+    home = Path(os.environ["HERMES_HOME"])
+    skill = home / "skills" / "bad" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\n- not\n- a mapping\n---\nbody\n", encoding="utf-8")
+    scan = capabilities.scan_local(cwd=home)
+    assert any(item["name"] == "bad" for item in scan["skills"])
 
 
 def test_local_plugin_top_level_capabilities_are_validated():

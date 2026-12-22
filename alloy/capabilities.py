@@ -132,6 +132,8 @@ def _skill_frontmatter(path: Path) -> dict[str, str]:
     if end < 0:
         return {}
     data = _load_yaml_text(text[3:end]) or {}
+    if not isinstance(data, dict):
+        data = {}
     return {
         "name": str(data.get("name") or path.parent.name),
         "description": _compact(str(data.get("description") or ""), 180),
