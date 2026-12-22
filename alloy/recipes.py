@@ -26,11 +26,29 @@ _SECRET_KEYWORDS = {
     "credential", "credentials", "access_token", "auth_token", "client_secret",
 }
 _SECRET_SUFFIXES = ("_token", "_secret", "_password", "_api_key", "_private_key", "_credential", "_credentials")
+_SECRET_VALUE_PATTERNS = (
+    re.compile(r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?<![A-Za-z0-9])sk_(?:live|test)_[A-Za-z0-9]{8,}"),
+    re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])"),
+    re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*"),
+    re.compile(r"https?://[^/\s:@]+:[^/\s@]+@"),
+    re.compile(r"(?i)[?&](?:token|api_key|apikey|access_token|secret|password|auth|key)=[^&\s]+"),
+    re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+)
 
 
 def _secret_key(key: Any) -> bool:
     normalized = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key).strip()).lower().replace("-", "_")
     return normalized in _SECRET_KEYWORDS or normalized.endswith(_SECRET_SUFFIXES)
+
+
+def _secret_value(value: str) -> bool:
+    return any(pattern.search(value) for pattern in _SECRET_VALUE_PATTERNS)
 
 _RISK_TERMS = {
     "network": ("network", "hosted", "cloud", "api", "server", "http", "remote"),
@@ -119,15 +137,26 @@ def _scan_secret_values(value: Any, path: str = "recipe") -> list[str]:
             child_path = f"{path}.{key}"
             if _secret_key(key) and _secretish_value(child):
                 problems.append(child_path)
-            problems.extend(_scan_secret_values(child, child_path))
+            elif isinstance(child, str):
+                if _secret_value(child):
+                    problems.append(child_path)
+            else:
+                problems.extend(_scan_secret_values(child, child_path))
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            problems.extend(_scan_secret_values(child, f"{path}[{index}]"))
+            child_path = f"{path}[{index}]"
+            if isinstance(child, str):
+                if _secret_value(child):
+                    problems.append(child_path)
+            else:
+                problems.extend(_scan_secret_values(child, child_path))
+    elif isinstance(value, str) and _secret_value(value):
+        problems.append(path)
     return problems
 
 
 def redact_secret_values(value: Any) -> Any:
-    """Return a copy with values under secret-looking keys replaced for display."""
+    """Return a copy with secret-looking keys and values replaced for display."""
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         for key, child in value.items():
@@ -138,6 +167,8 @@ def redact_secret_values(value: Any) -> Any:
         return redacted
     if isinstance(value, list):
         return [redact_secret_values(item) for item in value]
+    if isinstance(value, str) and _secret_value(value):
+        return "[redacted]"
     return value
 
 
@@ -158,6 +189,7 @@ def validate_recipe(
     local_scan: Mapping[str, Any] | None = None,
     strict: bool = False,
     require_current_pin: bool = True,
+    require_catalog_entry: bool = False,
 ) -> dict[str, Any]:
     recipe = normalize_recipe(raw)
     errors: list[str] = []
@@ -243,7 +275,10 @@ def validate_recipe(
         elif plugin_name in local_plugins:
             selected_entries[plugin_name] = local_plugins[plugin_name]
             normalized["plugins"][index].setdefault("source", "local")
-            warnings.append(f"plugin {plugin_name}: local plugin is not pinned to a reviewed catalog SHA")
+            if require_catalog_entry:
+                errors.append(f"plugin {plugin_name}: install trials require a reviewed catalog entry with an exact sha")
+            else:
+                warnings.append(f"plugin {plugin_name}: local plugin is not pinned to a reviewed catalog SHA")
         else:
             missing.append(plugin_name)
             continue
@@ -403,6 +438,9 @@ def recipe_path(name: str) -> Path:
 
 def save_recipe(recipe: Mapping[str, Any], *, overwrite: bool = False) -> Path:
     normalized = normalize_recipe(recipe)
+    secret_paths = _scan_secret_values(normalized)
+    if secret_paths:
+        raise ValueError("recipe contains secret-like value in " + ", ".join(secret_paths))
     validation_hash = recipe_fingerprint(normalized)
     provenance = normalized.setdefault("provenance", {})
     provenance["recipe_hash"] = validation_hash

@@ -93,6 +93,16 @@ def prepare_trial(recipe: Mapping[str, Any], *, execute: bool = False, confirm: 
         receipt["error"] = "install trials require confirm=true"
         store.atomic_write_json(root / "receipt.json", receipt)
         return receipt
+    local_plugins = [
+        str(plugin.get("name") or "")
+        for plugin in normalized.get("plugins") or []
+        if str(plugin.get("source") or "") == "local"
+    ]
+    if local_plugins:
+        receipt["ok"] = False
+        receipt["error"] = "install trials require catalog plugins with reviewed pins: " + ", ".join(local_plugins)
+        store.atomic_write_json(root / "receipt.json", receipt)
+        return receipt
     exe = hermes_executable()
     if not exe:
         receipt["ok"] = False

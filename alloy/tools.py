@@ -72,7 +72,13 @@ def _local_scan(save: bool = True) -> dict[str, Any]:
     return scan
 
 
-def _validate_payload(ctx: Any, payload: Any, strict: bool = False, require_current_pin: bool = True) -> dict[str, Any]:
+def _validate_payload(
+    ctx: Any,
+    payload: Any,
+    strict: bool = False,
+    require_current_pin: bool = True,
+    require_catalog_entry: bool = False,
+) -> dict[str, Any]:
     if isinstance(payload, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", payload.strip()):
         try:
             recipe = recipes.load_recipe(payload.strip())
@@ -88,6 +94,7 @@ def _validate_payload(ctx: Any, payload: Any, strict: bool = False, require_curr
         local_scan=scan,
         strict=strict,
         require_current_pin=require_current_pin,
+        require_catalog_entry=require_catalog_entry,
     )
     result["catalog"] = {key: value for key, value in meta.items() if key in {"source", "stale", "generated_at", "entry_count"}}
     return result
@@ -224,6 +231,7 @@ def make_handler(ctx: Any = None):
                     recipe,
                     strict=False,
                     require_current_pin=execute,
+                    require_catalog_entry=execute,
                 )
                 if not validation["valid"]:
                     return _fail(

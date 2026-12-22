@@ -248,3 +248,49 @@ def test_camel_case_credentials_are_rejected_and_redacted(tmp_path, monkeypatch)
     rendered = json.dumps(bad)
     assert "camel-secret" not in rendered
     assert "123456" not in rendered
+
+
+def test_install_trial_rejects_local_plugin_without_catalog_entry(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    plugin_dir = tmp_path / "home" / "plugins" / "local-only"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "plugin.yaml").write_text("name: local-only\nversion: 1.0.0\n", encoding="utf-8")
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    recipe = {
+        "apiVersion": "alloy/v1",
+        "kind": "MissionStack",
+        "metadata": {"name": "local-trial", "goal": "local"},
+        "plugins": [{"name": "local-only"}],
+        "workflow": [],
+    }
+    validated = json.loads(handler({"action": "validate", "recipe": recipe}))
+    assert validated["ok"], validated
+    planned = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "plan"}))
+    assert planned["ok"], planned
+    install = json.loads(handler({"action": "trial", "recipe": recipe, "mode": "install", "confirm": True}))
+    assert not install["ok"]
+    assert "catalog" in json.dumps(install).lower()
+
+
+def test_secret_values_in_free_text_are_rejected_and_redacted(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    handler = make_handler(Ctx(write_catalog(tmp_path)))
+    composed = json.loads(handler({"action": "compose", "goal": "secret value", "plugins": ["alpha-tools"]}))
+    recipe = composed["recipe"]
+    secret = "sk-live-abcdefgh12345678"
+    recipe["workflow"][0]["title"] = f"Post with key {secret}"
+    bad = json.loads(handler({"action": "validate", "recipe": recipe}))
+    assert not bad["ok"]
+    rendered = json.dumps(bad)
+    assert secret not in rendered
+    assert "[redacted]" in rendered
+    saved = json.loads(handler({"action": "save", "recipe": recipe}))
+    assert not saved["ok"]
+    assert not (tmp_path / "home" / "plugin-data" / "alloy" / "recipes" / "secret-value.yaml").exists()
+    from alloy.recipes import save_recipe
+    try:
+        save_recipe(recipe)
+    except ValueError as exc:
+        assert "secret-like" in str(exc)
+    else:
+        raise AssertionError("save_recipe wrote a recipe containing a secret value")
